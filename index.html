@@ -701,26 +701,59 @@
     URL.revokeObjectURL(a.href);
   }
   
+  function validateImportData(value) {
+    const candidate = value && typeof value === 'object' && !Array.isArray(value) ? (value.data || value) : null;
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('Неверный формат файла');
+    const validated = {};
+    SECTIONS.forEach(section => {
+      if (!Array.isArray(candidate[section])) throw new Error('В файле отсутствует список: ' + section);
+      validated[section] = candidate[section].map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item.text !== 'string' || !item.text.trim()) throw new Error('В списке есть некорректная запись');
+        return {
+          id: Number.isFinite(Number(item.id)) ? Number(item.id) : Date.now() + Math.random(),
+          text: item.text.trim(),
+          date: typeof item.date === 'string' ? item.date : new Date().toLocaleDateString('ru-RU'),
+          rating: Math.min(5, Math.max(0, Number.isFinite(Number(item.rating)) ? Number(item.rating) : 0)),
+          tags: Array.isArray(item.tags) ? item.tags.filter(tag => typeof tag === 'string').map(tag => tag.trim()).filter(Boolean) : [],
+          posterUrl: typeof item.posterUrl === 'string' ? item.posterUrl : '',
+          status: ['planned', 'progress', 'completed', 'abandoned'].includes(item.status) ? item.status : 'planned',
+          progress: Math.max(0, Number.isFinite(Number(item.progress)) ? Number(item.progress) : 0),
+          author: typeof item.author === 'string' ? item.author : ''
+        };
+      });
+    });
+    return validated;
+  }
+
   function importData(input) {
     const file = input.files[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = e => {
       try {
-        const imported = JSON.parse(e.target.result);
-        const newData = imported.data || imported;
-        if (newData.books && newData.series && newData.movies && newData.wishlist) data = newData;
-        else throw new Error();
-        SECTIONS.forEach(s => { localStorage.setItem(s, JSON.stringify(data[s] || [])); if (!data[s]) data[s] = []; });
+        const validated = validateImportData(JSON.parse(e.target.result));
+        const previousData = data;
+        try {
+          SECTIONS.forEach(section => localStorage.setItem(section, JSON.stringify(validated[section])));
+        } catch (storageError) {
+          SECTIONS.forEach(section => { try { localStorage.setItem(section, JSON.stringify(previousData[section] || [])); } catch (_) {} });
+          throw storageError;
+        }
+        data = validated;
         if (currentSection !== 'home') renderContent(currentSection);
         updateMenuCounters();
         showToast('📦 Импорт успешен');
-        input.value = '';
-      } catch (err) { showToast('Ошибка импорта', 'error'); input.value = ''; }
+      } catch (err) {
+        const message = err.message?.startsWith('В файле отсутствует список') || err.message === 'В списке есть некорректная запись' || err.message === 'Неверный формат файла'
+          ? err.message : 'Не удалось импортировать файл. Проверьте формат и свободное место.';
+        showToast(message, 'error');
+      }
+      input.value = '';
     };
+    reader.onerror = () => { showToast('Не удалось прочитать файл', 'error'); input.value = ''; };
     reader.readAsText(file);
   }
-  
+
   // ==================== NAVIGATION & UI ====================
   function switchSection(section) {
     currentSection = section;
